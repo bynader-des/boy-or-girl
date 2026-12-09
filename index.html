@@ -183,7 +183,8 @@ async function makeStore() {
         const list = read();
         if (list.some(h => h.id === uid)) throw new Error('exists');
         list.push({ id: uid, color, t: Date.now() }); localStorage.setItem(K, JSON.stringify(list));
-      }
+      },
+      async exists() { return read().some(h => h.id === uid); }
     };
   }
   const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
@@ -208,7 +209,8 @@ async function makeStore() {
       b.set(F.doc(db, 'hearts', uid), { color, createdAt: F.serverTimestamp() });
       b.set(F.doc(db, 'names', uid), { name, color, createdAt: F.serverTimestamp() });
       await b.commit();
-    }
+    },
+    async exists() { return (await F.getDocFromServer(F.doc(db, 'hearts', uid))).exists(); }
   };
 }
 
@@ -366,14 +368,21 @@ form.addEventListener('submit', async e => {
   state = 'busy'; okBtn.disabled = true;
 
   // الحفظ أولاً — إن فشل لا يكتمل المشهد
+  if (!store) { state = 'open'; okBtn.disabled = false; toast('لحظة، الصفحة ما زالت تتصل… حاول بعد ثواني'); return; }
   reserved = store.uid;
-  try { await store.add(color, name); }
-  catch (err) {
+  try {
+    await Promise.race([store.add(color, name), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 15000))]);
+  } catch (err) {
     console.error(err); okBtn.disabled = false; reserved = null;
-    if (String(err && (err.code || err.message)).match(/exists|permission/)) {
+    // صفحة الشكر فقط إذا تأكدنا من الخادم إن هذا الجهاز شارك فعلاً
+    let already = false;
+    try { already = await store.exists(); } catch (e) {}
+    if (already) {
       localStorage.setItem(DONE_KEY, JSON.stringify({ color })); form.classList.remove('on'); blur.classList.remove('on'); showEnd(color); return;
     }
-    state = 'open'; toast('تعذّر الحفظ، حاول مرة ثانية'); return;
+    state = 'open';
+    toast('تعذّر الحفظ (' + ((err && (err.code || err.message)) || 'خطأ') + ')، تأكد من الإنترنت وحاول مرة ثانية', 6000);
+    return;
   }
   localStorage.setItem(DONE_KEY, JSON.stringify({ color }));
   if (!order.includes(reserved)) order.push(reserved);
